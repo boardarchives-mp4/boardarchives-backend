@@ -1,0 +1,19 @@
+# Serves the frontend and the API from one origin, which the SameSite=Strict
+# session cookie needs. Set TRUSTED_PROXIES to Caddy's address on the API.
+#
+# Behind Cloudflare's proxy, also configure "servers { trusted_proxies … }",
+# or every visitor will appear to come from Cloudflare's IP addresses.
+example.com {
+	encode zstd gzip
+
+	handle /v1/* {
+		reverse_proxy api:8080
+	}
+
+	# Built frontend (dist/). /moderation is a client-side route.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

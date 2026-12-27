@@ -1,0 +1,58 @@
+# Development stack: docker compose up --build
+# The frontend runs separately with "pnpm dev", which proxies /v1 to the API.
+x-app: &app
+  build: .
+  image: boardarchives-backend
+  env_file: .env
+  environment: &env
+    DATABASE_URL: postgres://boardarchives:boardarchives@db:5432/boardarchives
+    # Containers reach the bucket by its service name, the browser by localhost.
+    S3_ENDPOINT: http://s3:7070
+    S3_PUBLIC_ENDPOINT: http://localhost:7070
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: boardarchives
+      POSTGRES_PASSWORD: boardarchives
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boardarchives -h 127.0.0.1"]
+      interval: 2s
+      retries: 30
+
+  s3: # stands in for R2
+    image: versity/versitygw:latest
+    command: ["--cors-allow-origin", "http://localhost:5173", "posix", "/data"]
+    environment:
+      ROOT_ACCESS_KEY: devaccess
+      ROOT_SECRET_KEY: devsecret
+    ports: ["127.0.0.1:7070:7070"]
+    volumes: ["s3:/data"]
+
+  setup:
+    <<: *app
+    command: ["sh", "-c", "admin migrate && admin create-bucket"]
+    restart: on-failure:5
+    depends_on:
+      db: { condition: service_healthy }
+      s3: { condition: service_started }
+
+  api:
+    <<: *app
+    command: ["api"]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+volumes:
+  db:
+  s3:
