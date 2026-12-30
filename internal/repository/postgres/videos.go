@@ -32,7 +32,7 @@ func (r Boards) List(ctx context.Context) ([]domain.Board, error) {
 type Videos struct{ *DB }
 
 const selectVideo = `
-SELECT v.id, v.submission_id, v.status, v.content_type, v.size_bytes, v.boulder_name, v.grade,
+SELECT v.id, v.submission_id, v.status, v.content_type, v.size_bytes, v.stored_bytes, v.boulder_name, v.grade,
        b.id, b.name, v.angle, s.instagram_username, s.message, s.upload_token_hash,
        v.upload_expires_at, v.duration_seconds, v.width, v.height, v.processed_at, v.files_deleted_at,
        v.caption, v.reviewed_by, v.reviewed_at, v.rejection_reason, v.rejection_note, v.last_error,
@@ -41,7 +41,7 @@ SELECT v.id, v.submission_id, v.status, v.content_type, v.size_bytes, v.boulder_
 FROM videos v JOIN submissions s ON s.id = v.submission_id JOIN boards b ON b.id = v.board_id `
 
 func scanVideo(row pgx.CollectableRow) (v domain.Video, err error) {
-	err = row.Scan(&v.ID, &v.SubmissionID, &v.Status, &v.ContentType, &v.SizeBytes, &v.BoulderName, &v.Grade,
+	err = row.Scan(&v.ID, &v.SubmissionID, &v.Status, &v.ContentType, &v.SizeBytes, &v.StoredBytes, &v.BoulderName, &v.Grade,
 		&v.Board.ID, &v.Board.Name, &v.Angle, &v.InstagramUsername, &v.Message, &v.UploadTokenHash,
 		&v.UploadExpiresAt, &v.DurationSeconds, &v.Width, &v.Height, &v.ProcessedAt, &v.FilesDeletedAt,
 		&v.Caption, &v.ReviewedBy, &v.ReviewedAt, &v.RejectionReason, &v.RejectionNote, &v.LastError,
@@ -61,9 +61,9 @@ func (r Videos) CreateSubmission(ctx context.Context, s domain.Submission, video
 		}
 		for _, v := range videos {
 			_, err := r.q(ctx).Exec(ctx, `
-				INSERT INTO videos (id, submission_id, content_type, size_bytes, boulder_name, grade, board_id, angle, upload_expires_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				v.ID, s.ID, v.ContentType, v.SizeBytes, v.BoulderName, v.Grade, v.Board.ID, v.Angle, v.UploadExpiresAt)
+				INSERT INTO videos (id, submission_id, content_type, size_bytes, stored_bytes, boulder_name, grade, board_id, angle, upload_expires_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+				v.ID, s.ID, v.ContentType, v.SizeBytes, v.StoredBytes, v.BoulderName, v.Grade, v.Board.ID, v.Angle, v.UploadExpiresAt)
 			if err != nil {
 				return err
 			}
@@ -199,6 +199,23 @@ func (r Videos) ExpireUploads(ctx context.Context) ([]uuid.UUID, error) {
 
 func (r Videos) MarkFilesDeleted(ctx context.Context, id uuid.UUID) error {
 	_, err := r.q(ctx).Exec(ctx, `UPDATE videos SET files_deleted_at = now() WHERE id = $1`, id)
+	return err
+}
+
+// storageLock is an arbitrary number that identifies the lock.
+const storageLock = 7_310_001
+
+func (r Videos) LockStorage(ctx context.Context) (used int64, err error) {
+	// Two statements: the sum must see what the previous holder committed.
+	if _, err := r.q(ctx).Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, storageLock); err != nil {
+		return 0, err
+	}
+	err = r.q(ctx).QueryRow(ctx, `SELECT coalesce(sum(stored_bytes), 0)::bigint FROM videos WHERE files_deleted_at IS NULL`).Scan(&used)
+	return used, err
+}
+
+func (r Videos) SetStoredBytes(ctx context.Context, id uuid.UUID, n int64) error {
+	_, err := r.q(ctx).Exec(ctx, `UPDATE videos SET stored_bytes = $2 WHERE id = $1`, id, n)
 	return err
 }
 

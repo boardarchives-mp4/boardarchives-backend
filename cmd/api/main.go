@@ -51,7 +51,7 @@ func run(ctx context.Context) error {
 
 	api := &httpapi.API{
 		Uploads: &usecase.Uploads{Tx: db, Boards: postgres.Boards{DB: db}, Videos: videos, Jobs: jobs, Storage: files,
-			Captcha: captcha, Guard: guard, URLTTL: cfg.UploadURLTTL, Deadline: cfg.UploadDeadline},
+			Captcha: captcha, Guard: guard, URLTTL: cfg.UploadURLTTL, Deadline: cfg.UploadDeadline, StorageLimit: cfg.StorageLimit},
 		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: files, PreviewTTL: cfg.PreviewURLTTL},
 		Takedowns: &usecase.Takedowns{Tx: db, Takedowns: postgres.Takedowns{DB: db}, Videos: videos, Jobs: jobs,
 			Captcha: captcha, Guard: guard},

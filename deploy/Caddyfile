@@ -3,7 +3,7 @@
 #
 # Behind Cloudflare's proxy, also configure "servers { trusted_proxies … }",
 # or every visitor will appear to come from Cloudflare's IP addresses.
-example.com {
+boardarchives.louisme.ch {
 	encode zstd gzip
 
 	handle /v1/* {

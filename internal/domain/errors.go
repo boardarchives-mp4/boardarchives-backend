@@ -17,6 +17,7 @@ var (
 	ErrFileSizeDiffers = errors.New("the uploaded file does not have the declared size")
 	ErrUploadExpired   = errors.New("the upload has expired")
 	ErrFilesDeleted    = errors.New("the stored files were already deleted")
+	ErrStorageFull     = errors.New("the storage limit is reached")
 	ErrAlreadyExists   = errors.New("already exists")
 )
 

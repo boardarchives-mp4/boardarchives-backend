@@ -1,0 +1,67 @@
+# Production stack for the backend: Caddy (HTTPS), API, worker, PostgreSQL.
+# The server needs only this file and .env, in the same folder. With
+# COMPOSE_FILE=compose.prod.yaml in .env, plain "docker compose ..." uses it.
+x-app: &app
+  # Built by .github/workflows/docker.yml. Set IMAGE_TAG=sha-xxxxxxx in .env to
+  # run a given version.
+  image: ghcr.io/boardarchives-mp4/boardarchives-backend:${IMAGE_TAG:-latest}
+  env_file: .env
+  environment:
+    APP_ENV: production
+    DATABASE_URL: postgres://boardarchives:${POSTGRES_PASSWORD:?set it in .env}@db:5432/boardarchives
+    # Caddy reaches the API from this network (see the end of the file).
+    TRUSTED_PROXIES: 172.30.0.0/24
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: boardarchives
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: ["db:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boardarchives -h 127.0.0.1"]
+      interval: 5s
+      retries: 30
+
+  # Runs on every "up", before the new version starts.
+  migrate:
+    <<: *app
+    command: ["admin", "migrate"]
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *app
+    command: ["api"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Gets and renews the HTTPS certificate by itself.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${API_DOMAIN:?set it in .env}", "--to", "api:8080"]
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+    depends_on: [api]
+
+volumes:
+  db:
+  caddy:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

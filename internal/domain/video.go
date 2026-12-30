@@ -86,6 +86,7 @@ type Video struct {
 	Status       VideoStatus
 	ContentType  string
 	SizeBytes    int64
+	StoredBytes  int64 // what its files count for in the storage limit
 	BoulderName  string
 	Grade        string
 	Board        BoardRef

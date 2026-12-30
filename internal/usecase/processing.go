@@ -14,11 +14,14 @@ import (
 
 // Processing turns an uploaded file into what Instagram accepts.
 type Processing struct {
+	Tx      Transactor
 	Videos  VideoRepository
 	Storage Storage
 	Media   MediaTool
 	TempDir string
 	Timeout time.Duration
+
+	StorageLimit int64 // bytes, for all videos together
 }
 
 // Run is safe to repeat: outputs overwrite those of an earlier attempt.
@@ -66,6 +69,13 @@ func (p *Processing) Run(ctx context.Context, job domain.Job) error {
 	if err := p.Media.Preview(ctx, processed, preview); err != nil {
 		return err
 	}
+	if err := p.recordStorage(ctx, v, processed, preview); err != nil {
+		if errors.Is(err, domain.ErrStorageFull) {
+			// Converting again would not help. A moderator can retry it later.
+			return domain.Permanent("the storage is full, retry once older files are deleted")
+		}
+		return err
+	}
 	if err := p.Storage.Upload(ctx, v.ProcessedKey(), processed, "video/mp4"); err != nil {
 		return err
 	}
@@ -77,6 +87,25 @@ func (p *Processing) Run(ctx context.Context, job domain.Job) error {
 		return nil
 	}
 	return err
+}
+
+// recordStorage replaces the estimate made at submission with the real sizes,
+// before the files are sent.
+func (p *Processing) recordStorage(ctx context.Context, v domain.Video, paths ...string) error {
+	total := v.SizeBytes
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+	}
+	return p.Tx.WithinTx(ctx, func(ctx context.Context) error {
+		if err := reserveStorage(ctx, p.Videos, total-v.StoredBytes, p.StorageLimit); err != nil {
+			return err
+		}
+		return p.Videos.SetStoredBytes(ctx, v.ID, total)
+	})
 }
 
 func (p *Processing) GiveUp(ctx context.Context, id uuid.UUID, reason string) error {

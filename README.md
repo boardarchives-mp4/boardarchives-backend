@@ -45,6 +45,10 @@ Dependencies point inwards: `usecase` knows neither Gin, PostgreSQL nor Instagra
   the publish call is lost, the post is looked up rather than sent again. Posts go out one at a time. The
   daily quota is read from Instagram, whose documentation gives both 50 and 100; past it, videos stay
   `approved` and are tried again every 30 minutes.
+- **Storage** is limited to `STORAGE_LIMIT_MB` (10 GB by default). A submission reserves twice the size of its
+  files, corrected to the real size after processing. When there is no room left, new submissions get a 507
+  until older files are deleted; shorter `RETENTION_*` periods free space sooner. Only files recorded in the
+  database are counted, so nothing else should be stored in the same bucket.
 - **Status changes** are conditional `UPDATE`s: of two moderators clicking together, one gets a 409.
 
 ## Going to production

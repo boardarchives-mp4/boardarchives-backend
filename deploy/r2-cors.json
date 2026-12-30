@@ -1,6 +1,6 @@
 [
   {
-    "AllowedOrigins": ["https://example.com"],
+    "AllowedOrigins": ["https://boardarchives.louisme.ch"],
     "AllowedMethods": ["PUT"],
     "AllowedHeaders": ["Content-Type"],
     "MaxAgeSeconds": 3600

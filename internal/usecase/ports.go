@@ -56,6 +56,10 @@ type VideoRepository interface {
 	Remove(ctx context.Context, id uuid.UUID) error
 	ExpireUploads(ctx context.Context) ([]uuid.UUID, error)
 	MarkFilesDeleted(ctx context.Context, id uuid.UUID) error
+	// LockStorage returns the bytes counted in the storage limit, and makes
+	// other callers wait until the current transaction ends.
+	LockStorage(ctx context.Context) (used int64, err error)
+	SetStoredBytes(ctx context.Context, id uuid.UUID, n int64) error
 	ListPurgeable(ctx context.Context, r Retention) ([]uuid.UUID, error)
 	AnonymizeSubmissions(ctx context.Context, olderThan time.Duration) (int64, error)
 

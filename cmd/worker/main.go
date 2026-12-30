@@ -65,8 +65,8 @@ func run(ctx context.Context) error {
 		slog.Warn("SMTP is not configured: moderators get no email")
 	}
 
-	processing := &usecase.Processing{Videos: videos, Storage: files, Media: ffmpeg.Tool{},
-		TempDir: cfg.TempDir, Timeout: cfg.ProcessTimeout}
+	processing := &usecase.Processing{Tx: db, Videos: videos, Storage: files, Media: ffmpeg.Tool{},
+		TempDir: cfg.TempDir, Timeout: cfg.ProcessTimeout, StorageLimit: cfg.StorageLimit}
 	w := &worker.Worker{Tx: db, Jobs: jobs, Poll: 2 * time.Second, Lease: 2 * time.Minute,
 		Handlers: []worker.Handler{
 			{Kind: domain.JobProcess, Concurrency: cfg.ProcessConcurrency, Run: processing.Run, GiveUp: processing.GiveUp},

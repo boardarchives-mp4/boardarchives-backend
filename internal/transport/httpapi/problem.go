@@ -48,6 +48,7 @@ var problems = []struct {
 	{domain.ErrFileSizeDiffers, problem{Type: "/problems/file-size-mismatch", Title: "The uploaded file does not have the declared size", Status: http.StatusConflict}},
 	{domain.ErrUploadExpired, problem{Type: "/problems/upload-expired", Title: "The upload has expired, please submit the video again", Status: http.StatusConflict}},
 	{domain.ErrFilesDeleted, problem{Type: "/problems/files-deleted", Title: "The stored files were already deleted", Status: http.StatusConflict}},
+	{domain.ErrStorageFull, problem{Type: "/problems/storage-full", Title: "We can't accept more videos at the moment, please try again in a few days", Status: http.StatusInsufficientStorage}},
 	{domain.ErrInvalidState, problem{Type: "/problems/invalid-state", Title: "Not allowed in the current status", Status: http.StatusConflict}},
 }
 

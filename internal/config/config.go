@@ -43,8 +43,9 @@ type Config struct {
 	SMTP               mailer.SMTP
 	Retention          usecase.Retention
 
-	Storage   storage.Config
-	Instagram instagram.Config // UserID is empty when not configured
+	Storage      storage.Config
+	StorageLimit int64            // bytes
+	Instagram    instagram.Config // UserID is empty when not configured
 }
 
 // Turnstile's test secrets, which accept (or refuse) every token.
@@ -145,6 +146,7 @@ func Load() (Config, error) {
 			Region: l.str("S3_REGION", "auto"), Bucket: l.required("S3_BUCKET"),
 			AccessKeyID: l.required("S3_ACCESS_KEY_ID"), SecretAccessKey: l.required("S3_SECRET_ACCESS_KEY"),
 		},
+		StorageLimit: int64(l.integer("STORAGE_LIMIT_MB", 10_000)) * 1_000_000,
 		Instagram: instagram.Config{
 			Login:      instagram.Login(l.str("INSTAGRAM_LOGIN", string(instagram.LoginFacebook))),
 			APIVersion: l.str("INSTAGRAM_API_VERSION", "v27.0"),

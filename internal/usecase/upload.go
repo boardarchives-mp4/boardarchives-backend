@@ -28,6 +28,8 @@ type Uploads struct {
 
 	URLTTL   time.Duration // validity of the signed upload URLs
 	Deadline time.Duration // time to complete an upload before it expires
+
+	StorageLimit int64 // bytes, for all videos together
 }
 
 type NewVideo struct {
@@ -95,6 +97,7 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 	}
 	out.SubmissionID, out.Token = sub.ID, token
 
+	var reserved int64
 	videos := make([]domain.Video, len(in.Videos))
 	for i, v := range in.Videos {
 		videos[i] = domain.Video{
@@ -102,19 +105,27 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 			SubmissionID:    sub.ID,
 			ContentType:     v.ContentType,
 			SizeBytes:       v.SizeBytes,
+			StoredBytes:     estimatedStorage(v.SizeBytes),
 			BoulderName:     strings.TrimSpace(v.BoulderName),
 			Grade:           v.Grade,
 			Board:           domain.BoardRef{ID: v.BoardID},
 			Angle:           v.Angle,
 			UploadExpiresAt: now.Add(u.Deadline),
 		}
+		reserved += videos[i].StoredBytes
 		put, err := u.Storage.PresignPut(ctx, videos[i].OriginalKey(), v.ContentType, v.SizeBytes, u.URLTTL)
 		if err != nil {
 			return CreatedUpload{}, err
 		}
 		out.Videos = append(out.Videos, CreatedVideo{ID: videos[i].ID, Upload: put})
 	}
-	if err := u.Videos.CreateSubmission(ctx, sub, videos); err != nil {
+	err = u.Tx.WithinTx(ctx, func(ctx context.Context) error {
+		if err := reserveStorage(ctx, u.Videos, reserved, u.StorageLimit); err != nil {
+			return err
+		}
+		return u.Videos.CreateSubmission(ctx, sub, videos)
+	})
+	if err != nil {
 		return CreatedUpload{}, err
 	}
 	return out, nil

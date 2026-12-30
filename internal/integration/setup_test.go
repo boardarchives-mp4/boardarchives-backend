@@ -76,13 +76,23 @@ func (f *fakeStorage) Delete(_ context.Context, keys ...string) error {
 	return nil
 }
 
-type fakeMedia struct{ err error }
+type fakeMedia struct {
+	err  error
+	size int64 // of each output
+}
 
 func (m *fakeMedia) Probe(context.Context, string) (usecase.MediaInfo, error) {
 	return usecase.MediaInfo{Duration: 12500 * time.Millisecond, Width: 720, Height: 1280, FrameRate: 30}, m.err
 }
-func (m *fakeMedia) Transcode(context.Context, string, string, usecase.MediaInfo) error { return m.err }
-func (m *fakeMedia) Preview(context.Context, string, string) error                      { return nil }
+func (m *fakeMedia) Transcode(_ context.Context, _, out string, _ usecase.MediaInfo) error {
+	if m.err != nil {
+		return m.err
+	}
+	return os.WriteFile(out, make([]byte, m.size), 0o600)
+}
+func (m *fakeMedia) Preview(_ context.Context, _, out string) error {
+	return os.WriteFile(out, make([]byte, m.size), 0o600)
+}
 
 type fakeCaptcha struct{}
 
@@ -168,6 +178,8 @@ type env struct {
 
 	auth        *usecase.Auth
 	maintenance *usecase.Maintenance
+	uploads     *usecase.Uploads
+	processing  *usecase.Processing
 	worker      *worker.Worker
 	handlers    map[domain.JobKind]worker.Handler
 	cookie      *http.Cookie
@@ -217,9 +229,10 @@ func setup(t *testing.T) *env {
 	guard := usecase.Guard{Limiter: limiter, Hasher: keys}
 	e.auth = &usecase.Auth{Moderators: postgres.Moderators{DB: db}, Sessions: postgres.Sessions{DB: db},
 		Passwords: secure.Argon2id{}, Guard: guard, SessionTTL: time.Hour}
+	e.uploads = &usecase.Uploads{Tx: db, Boards: postgres.Boards{DB: db}, Videos: videos, Jobs: jobs, Storage: e.storage,
+		Captcha: fakeCaptcha{}, Guard: guard, URLTTL: time.Hour, Deadline: 2 * time.Hour, StorageLimit: 1_000_000}
 	api := &httpapi.API{
-		Uploads: &usecase.Uploads{Tx: db, Boards: postgres.Boards{DB: db}, Videos: videos, Jobs: jobs, Storage: e.storage,
-			Captcha: fakeCaptcha{}, Guard: guard, URLTTL: time.Hour, Deadline: 2 * time.Hour},
+		Uploads:    e.uploads,
 		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: e.storage, PreviewTTL: time.Minute},
 		Takedowns:  &usecase.Takedowns{Tx: db, Takedowns: takedowns, Videos: videos, Jobs: jobs, Captcha: fakeCaptcha{}, Guard: guard},
 		Auth:       e.auth, Ping: db.Ping, AllowedOrigins: []string{origin}, SecureCookie: true,
@@ -233,11 +246,11 @@ func setup(t *testing.T) *env {
 		Tokens:    postgres.InstagramTokens{DB: db, Cipher: keys},
 		Retention: usecase.Retention{RejectedFiles: 30 * day, PublishedFiles: 30 * day, FailedFiles: 30 * day, UploaderData: 180 * day, TakedownData: 180 * day},
 		SiteURL:   origin}
-	processing := &usecase.Processing{Videos: videos, Storage: e.storage, Media: e.media, TempDir: t.TempDir(), Timeout: time.Minute}
+	e.processing = &usecase.Processing{Tx: db, Videos: videos, Storage: e.storage, Media: e.media, TempDir: t.TempDir(), Timeout: time.Minute, StorageLimit: 1_000_000}
 	publishing := &usecase.Publishing{Videos: videos, Storage: e.storage, Instagram: e.instagram, URLTTL: time.Hour}
 	e.worker = &worker.Worker{Tx: db, Jobs: jobs, Lease: time.Minute}
 	e.handlers = map[domain.JobKind]worker.Handler{
-		domain.JobProcess:     {Kind: domain.JobProcess, Run: processing.Run, GiveUp: processing.GiveUp},
+		domain.JobProcess:     {Kind: domain.JobProcess, Run: e.processing.Run, GiveUp: e.processing.GiveUp},
 		domain.JobPublish:     {Kind: domain.JobPublish, Run: publishing.Run, GiveUp: publishing.GiveUp},
 		domain.JobDeleteFiles: {Kind: domain.JobDeleteFiles, Run: e.maintenance.DeleteFiles},
 	}
