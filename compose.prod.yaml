@@ -1,4 +1,5 @@
-# Production stack for the backend: Caddy (HTTPS), API, worker, PostgreSQL.
+# Production stack for the backend: API, worker, PostgreSQL. HTTPS is handled by
+# the server's Traefik, which must already be running.
 # The server needs only this file and .env, in the same folder. With
 # COMPOSE_FILE=compose.prod.yaml in .env, plain "docker compose ..." uses it.
 x-app: &app
@@ -9,8 +10,8 @@ x-app: &app
   environment:
     APP_ENV: production
     DATABASE_URL: postgres://boardarchives:${POSTGRES_PASSWORD:?set it in .env}@db:5432/boardarchives
-    # Caddy reaches the API from this network (see the end of the file).
-    TRUSTED_PROXIES: 172.30.0.0/24
+    # Docker's private networks, from which Traefik reaches the API.
+    TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
   restart: unless-stopped
 
 services:
@@ -39,6 +40,14 @@ services:
     command: ["api"]
     depends_on:
       migrate: { condition: service_completed_successfully }
+    networks: [default, proxy]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik_proxy"
+      - "traefik.http.routers.boardarchives.rule=Host(`${API_DOMAIN:?set it in .env}`)"
+      - "traefik.http.routers.boardarchives.entrypoints=websecure"
+      - "traefik.http.routers.boardarchives.tls.certresolver=myresolver"
+      - "traefik.http.services.boardarchives.loadbalancer.server.port=8080"
 
   worker:
     <<: *app
@@ -47,21 +56,12 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
-  # Gets and renews the HTTPS certificate by itself.
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    command: ["caddy", "reverse-proxy", "--from", "${API_DOMAIN:?set it in .env}", "--to", "api:8080"]
-    ports: ["80:80", "443:443"]
-    volumes: ["caddy:/data"]
-    depends_on: [api]
-
 volumes:
   db:
-  caddy:
 
 networks:
   default:
-    ipam:
-      config:
-        - subnet: 172.30.0.0/24
+  # Created by /opt/traefik: "proxy", prefixed with the name of its folder.
+  proxy:
+    name: traefik_proxy
+    external: true
