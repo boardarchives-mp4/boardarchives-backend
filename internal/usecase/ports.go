@@ -40,11 +40,24 @@ type VideoRepository interface {
 	FailProcessing(ctx context.Context, id uuid.UUID, reason string) error
 	RetryProcessing(ctx context.Context, id uuid.UUID) error
 
-	Approve(ctx context.Context, id, moderatorID uuid.UUID, caption string) error
+	// ListSubmission returns the videos of a submission in order.
+	ListSubmission(ctx context.Context, submissionID uuid.UUID) ([]domain.Video, error)
+	// LockSubmission is ListSubmission, but keeps the videos from changing
+	// until the current transaction ends.
+	LockSubmission(ctx context.Context, submissionID uuid.UUID) ([]domain.Video, error)
+	// Approve makes one post of the videos. The first one identifies it.
+	Approve(ctx context.Context, ids []uuid.UUID, moderatorID uuid.UUID, caption string, song *domain.Song) error
 	Reject(ctx context.Context, id, moderatorID uuid.UUID, reason string, note *string) error
 
+	// ListPost returns the videos of a post in order.
+	ListPost(ctx context.Context, postID uuid.UUID) ([]domain.Video, error)
+	// The methods below take the ID of a post, and change all its videos when
+	// they change the status.
 	StartPublishing(ctx context.Context, id uuid.UUID) error
+	// SetItem takes the ID of a video.
+	SetItem(ctx context.Context, id uuid.UUID, containerID string) error
 	SetContainer(ctx context.Context, id uuid.UUID, containerID string) error
+	// ClearContainer also forgets the items.
 	ClearContainer(ctx context.Context, id uuid.UUID) error
 	SetPublishRequested(ctx context.Context, id uuid.UUID) error
 	SetMediaID(ctx context.Context, id uuid.UUID, mediaID string) error
@@ -192,7 +205,11 @@ type Instagram interface {
 	// Quota returns how many posts were published in the current window, and
 	// the maximum.
 	Quota(ctx context.Context) (used, total int, err error)
-	CreateContainer(ctx context.Context, videoURL, caption string) (string, error)
+	// CreateReel takes an optional song.
+	CreateReel(ctx context.Context, videoURL, caption string, song *domain.Song) (containerID string, err error)
+	CreateCarouselItem(ctx context.Context, videoURL string) (containerID string, err error)
+	// CreateCarousel needs its items to be finished.
+	CreateCarousel(ctx context.Context, items []string, caption string) (containerID string, err error)
 	// ContainerStatus also returns Instagram's explanation, if any.
 	ContainerStatus(ctx context.Context, containerID string) (ContainerStatus, string, error)
 	Publish(ctx context.Context, containerID string) (mediaID string, err error)
@@ -200,6 +217,13 @@ type Instagram interface {
 	// RecentMedia lists the account's latest posts.
 	RecentMedia(ctx context.Context) ([]InstagramMedia, error)
 	RefreshToken(ctx context.Context, current string) (InstagramToken, error)
+}
+
+type SongCatalog interface {
+	// SearchSongs returns the trending songs when the query is empty.
+	SearchSongs(ctx context.Context, query string) ([]domain.Song, error)
+	// Song returns domain.ErrNotFound when the song does not exist.
+	Song(ctx context.Context, id string) (domain.Song, error)
 }
 
 // Hasher makes keyed hashes, for values that must be compared but not readable

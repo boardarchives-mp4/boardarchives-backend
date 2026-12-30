@@ -19,6 +19,9 @@ var (
 	ErrFilesDeleted    = errors.New("the stored files were already deleted")
 	ErrStorageFull     = errors.New("the storage limit is reached")
 	ErrAlreadyExists   = errors.New("already exists")
+
+	ErrSongsUnavailable   = errors.New("songs are not available")
+	ErrSubmissionNotReady = errors.New("videos of the submission are still being uploaded or processed")
 )
 
 type FieldError struct{ Field, Message string }

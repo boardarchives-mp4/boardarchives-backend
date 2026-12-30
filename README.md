@@ -45,6 +45,12 @@ Dependencies point inwards: `usecase` knows neither Gin, PostgreSQL nor Instagra
   the publish call is lost, the post is looked up rather than sent again. Posts go out one at a time. The
   daily quota is read from Instagram, whose documentation gives both 50 and 100; past it, videos stay
   `approved` and are tried again every 30 minutes.
+- **Posts**: a moderator approves a submission as a whole, after rejecting the videos that should not be
+  posted. One video makes a Reel; several make a carousel, which counts once in the quota. The first video of a
+  post carries its Instagram state and its job (`videos.post_id`). A takedown removes the whole post.
+- **Songs** come from Instagram's own catalog (`GET /songs`) and can only be added to a Reel, so to a submission
+  of one video. The song plays on top of the video's own sound. They need `INSTAGRAM_LOGIN=facebook`: Instagram
+  has no Audio API for the direct login, with which `GET /songs` answers 503 and the rest works as usual.
 - **Storage** is limited to `STORAGE_LIMIT_MB` (10 GB by default). A submission reserves twice the size of its
   files, corrected to the real size after processing. When there is no room left, new submissions get a 507
   until older files are deleted; shorter `RETENTION_*` periods free space sooner. Only files recorded in the
@@ -62,7 +68,7 @@ Dependencies point inwards: `usecase` knows neither Gin, PostgreSQL nor Instagra
    - `INSTAGRAM_LOGIN=facebook`: account linked to a Page. The token needs `instagram_basic`,
      `instagram_content_publish` and `pages_read_engagement`. Prefer a Page token obtained from a
      long-lived user token: it does not expire, so store it with `-expires-in-days 0`.
-   - `INSTAGRAM_LOGIN=instagram`: direct login, no Page. The token needs `instagram_business_basic` and
+   - `INSTAGRAM_LOGIN=instagram`: direct login, no Page, and no songs. The token needs `instagram_business_basic` and
      `instagram_business_content_publish`, and lasts 60 days.
 
    Set `INSTAGRAM_USER_ID`, then store and test the token. It is encrypted in the database, and refreshed

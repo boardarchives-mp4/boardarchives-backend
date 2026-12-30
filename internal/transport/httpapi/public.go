@@ -48,6 +48,34 @@ func (a *API) listBoards(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+type song struct {
+	ID              string  `json:"id"`
+	Title           string  `json:"title"`
+	Artist          string  `json:"artist"`
+	DurationSeconds float64 `json:"duration_seconds"`
+	CoverURL        *string `json:"cover_url"`
+	PreviewURL      *string `json:"preview_url"`
+}
+
+func (a *API) searchSongs(c *gin.Context) {
+	songs, err := a.Songs.Search(c.Request.Context(), c.Query("q"), c.ClientIP())
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	items := make([]song, len(songs))
+	for i, s := range songs {
+		items[i] = song{ID: s.ID, Title: s.Title, Artist: s.Artist, DurationSeconds: s.Duration.Seconds()}
+		if s.CoverURL != "" {
+			items[i].CoverURL = &s.CoverURL
+		}
+		if s.PreviewURL != "" {
+			items[i].PreviewURL = &s.PreviewURL
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
 type createUploadRequest struct {
 	InstagramUsername string `json:"instagram_username"`
 	Videos            []struct {
@@ -58,6 +86,7 @@ type createUploadRequest struct {
 		BoardID     string `json:"board_id"`
 		Angle       *int   `json:"angle"`
 	} `json:"videos"`
+	SongID         string `json:"song_id"`
 	Message        string `json:"message"`
 	TurnstileToken string `json:"turnstile_token"`
 	Consent        bool   `json:"consent"`
@@ -81,7 +110,7 @@ func (a *API) createUpload(c *gin.Context) {
 		return
 	}
 	in := usecase.CreateUpload{
-		InstagramUsername: req.InstagramUsername, Message: req.Message,
+		InstagramUsername: req.InstagramUsername, SongID: req.SongID, Message: req.Message,
 		TurnstileToken: req.TurnstileToken, Consent: req.Consent, IP: c.ClientIP(),
 	}
 	for _, v := range req.Videos {

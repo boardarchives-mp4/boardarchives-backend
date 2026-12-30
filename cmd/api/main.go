@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"boardarchives-backend/internal/config"
+	"boardarchives-backend/internal/gateway/instagram"
 	"boardarchives-backend/internal/gateway/storage"
 	"boardarchives-backend/internal/gateway/turnstile"
 	"boardarchives-backend/internal/repository/postgres"
@@ -49,10 +50,18 @@ func run(ctx context.Context) error {
 	guard := usecase.Guard{Limiter: postgres.RateLimiter{DB: db}, Hasher: keys}
 	videos, jobs := postgres.Videos{DB: db}, postgres.Jobs{DB: db}
 
+	var songs usecase.SongCatalog // stays nil when Instagram has none to offer
+	if cfg.Instagram.SupportsSongs() {
+		songs = instagram.New(cfg.Instagram, postgres.InstagramTokens{DB: db, Cipher: keys})
+	} else {
+		slog.Warn("songs are disabled: they need INSTAGRAM_USER_ID and INSTAGRAM_LOGIN=facebook")
+	}
+
 	api := &httpapi.API{
+		Songs: &usecase.Songs{Catalog: songs, Guard: guard},
 		Uploads: &usecase.Uploads{Tx: db, Boards: postgres.Boards{DB: db}, Videos: videos, Jobs: jobs, Storage: files,
-			Captcha: captcha, Guard: guard, URLTTL: cfg.UploadURLTTL, Deadline: cfg.UploadDeadline, StorageLimit: cfg.StorageLimit},
-		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: files, PreviewTTL: cfg.PreviewURLTTL},
+			Captcha: captcha, Guard: guard, Songs: songs, URLTTL: cfg.UploadURLTTL, Deadline: cfg.UploadDeadline, StorageLimit: cfg.StorageLimit},
+		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: files, Songs: songs, PreviewTTL: cfg.PreviewURLTTL},
 		Takedowns: &usecase.Takedowns{Tx: db, Takedowns: postgres.Takedowns{DB: db}, Videos: videos, Jobs: jobs,
 			Captcha: captcha, Guard: guard},
 		Auth: &usecase.Auth{Moderators: postgres.Moderators{DB: db}, Sessions: postgres.Sessions{DB: db},

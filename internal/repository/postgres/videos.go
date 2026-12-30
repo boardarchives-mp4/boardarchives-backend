@@ -33,6 +33,7 @@ type Videos struct{ *DB }
 
 const selectVideo = `
 SELECT v.id, v.submission_id, v.status, v.content_type, v.size_bytes, v.stored_bytes, v.boulder_name, v.grade,
+       v.song_id, v.song_title, v.song_artist, v.post_id, v.ig_item_id, v.ig_item_created_at,
        b.id, b.name, v.angle, s.instagram_username, s.message, s.upload_token_hash,
        v.upload_expires_at, v.duration_seconds, v.width, v.height, v.processed_at, v.files_deleted_at,
        v.caption, v.reviewed_by, v.reviewed_at, v.rejection_reason, v.rejection_note, v.last_error,
@@ -41,13 +42,25 @@ SELECT v.id, v.submission_id, v.status, v.content_type, v.size_bytes, v.stored_b
 FROM videos v JOIN submissions s ON s.id = v.submission_id JOIN boards b ON b.id = v.board_id `
 
 func scanVideo(row pgx.CollectableRow) (v domain.Video, err error) {
+	var songID, songTitle, songArtist *string
 	err = row.Scan(&v.ID, &v.SubmissionID, &v.Status, &v.ContentType, &v.SizeBytes, &v.StoredBytes, &v.BoulderName, &v.Grade,
+		&songID, &songTitle, &songArtist, &v.PostID, &v.Instagram.ItemID, &v.Instagram.ItemCreatedAt,
 		&v.Board.ID, &v.Board.Name, &v.Angle, &v.InstagramUsername, &v.Message, &v.UploadTokenHash,
 		&v.UploadExpiresAt, &v.DurationSeconds, &v.Width, &v.Height, &v.ProcessedAt, &v.FilesDeletedAt,
 		&v.Caption, &v.ReviewedBy, &v.ReviewedAt, &v.RejectionReason, &v.RejectionNote, &v.LastError,
 		&v.Instagram.ContainerID, &v.Instagram.ContainerCreatedAt, &v.Instagram.PublishRequestedAt, &v.Instagram.MediaID, &v.Instagram.URL,
 		&v.CreatedAt, &v.UpdatedAt)
+	if err == nil && songID != nil {
+		v.Song = &domain.Song{ID: *songID, Title: *songTitle, Artist: *songArtist}
+	}
 	return v, err
+}
+
+func songColumns(s *domain.Song) (id, title, artist *string) {
+	if s == nil {
+		return nil, nil, nil
+	}
+	return &s.ID, &s.Title, &s.Artist
 }
 
 func (r Videos) CreateSubmission(ctx context.Context, s domain.Submission, videos []domain.Video) error {
@@ -60,10 +73,13 @@ func (r Videos) CreateSubmission(ctx context.Context, s domain.Submission, video
 			return err
 		}
 		for _, v := range videos {
+			songID, songTitle, songArtist := songColumns(v.Song)
 			_, err := r.q(ctx).Exec(ctx, `
-				INSERT INTO videos (id, submission_id, content_type, size_bytes, stored_bytes, boulder_name, grade, board_id, angle, upload_expires_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-				v.ID, s.ID, v.ContentType, v.SizeBytes, v.StoredBytes, v.BoulderName, v.Grade, v.Board.ID, v.Angle, v.UploadExpiresAt)
+				INSERT INTO videos (id, submission_id, content_type, size_bytes, stored_bytes, boulder_name, grade, board_id, angle, upload_expires_at,
+					song_id, song_title, song_artist)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+				v.ID, s.ID, v.ContentType, v.SizeBytes, v.StoredBytes, v.BoulderName, v.Grade, v.Board.ID, v.Angle, v.UploadExpiresAt,
+				songID, songTitle, songArtist)
 			if err != nil {
 				return err
 			}
@@ -94,6 +110,26 @@ func (r Videos) List(ctx context.Context, status domain.VideoStatus, after *usec
 	return pgx.CollectRows(rows, scanVideo)
 }
 
+func (r Videos) list(ctx context.Context, where string, args ...any) ([]domain.Video, error) {
+	rows, err := r.q(ctx).Query(ctx, selectVideo+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanVideo)
+}
+
+func (r Videos) ListSubmission(ctx context.Context, id uuid.UUID) ([]domain.Video, error) {
+	return r.list(ctx, `WHERE v.submission_id = $1 ORDER BY v.id`, id)
+}
+
+func (r Videos) LockSubmission(ctx context.Context, id uuid.UUID) ([]domain.Video, error) {
+	return r.list(ctx, `WHERE v.submission_id = $1 ORDER BY v.id FOR UPDATE OF v`, id)
+}
+
+func (r Videos) ListPost(ctx context.Context, id uuid.UUID) ([]domain.Video, error) {
+	return r.list(ctx, `WHERE v.post_id = $1 ORDER BY v.id`, id)
+}
+
 func (r Videos) FindByShortcode(ctx context.Context, code string) (*uuid.UUID, error) {
 	var id *uuid.UUID
 	err := r.q(ctx).QueryRow(ctx, `SELECT (SELECT id FROM videos WHERE instagram_shortcode = $1)`, code).Scan(&id)
@@ -102,6 +138,11 @@ func (r Videos) FindByShortcode(ctx context.Context, code string) (*uuid.UUID, e
 
 func (r Videos) update(ctx context.Context, id uuid.UUID, set, where string, args ...any) error {
 	return r.change(ctx, "videos", id, `UPDATE videos SET updated_at = now(), `+set+` WHERE id = $1 AND `+where, args...)
+}
+
+// updatePost is update for all the videos of a post.
+func (r Videos) updatePost(ctx context.Context, id uuid.UUID, set, where string, args ...any) error {
+	return r.change(ctx, "videos", id, `UPDATE videos SET updated_at = now(), `+set+` WHERE post_id = $1 AND `+where, args...)
 }
 
 func (r Videos) StartProcessing(ctx context.Context, id uuid.UUID) error {
@@ -122,9 +163,16 @@ func (r Videos) RetryProcessing(ctx context.Context, id uuid.UUID) error {
 	return r.update(ctx, id, `status = 'processing'`, `status = 'processing_failed'`)
 }
 
-func (r Videos) Approve(ctx context.Context, id, moderatorID uuid.UUID, caption string) error {
-	return r.update(ctx, id, `status = 'approved', caption = $3, reviewed_by = $2, reviewed_at = now()`,
-		`status = 'pending_review'`, moderatorID, caption)
+func (r Videos) Approve(ctx context.Context, ids []uuid.UUID, moderatorID uuid.UUID, caption string, song *domain.Song) error {
+	songID, songTitle, songArtist := songColumns(song)
+	tag, err := r.q(ctx).Exec(ctx, `
+		UPDATE videos SET updated_at = now(), status = 'approved', post_id = $2, caption = $4, reviewed_by = $3, reviewed_at = now(),
+			song_id = $5, song_title = $6, song_artist = $7
+		WHERE id = ANY($1) AND status = 'pending_review'`, ids, ids[0], moderatorID, caption, songID, songTitle, songArtist)
+	if err == nil && tag.RowsAffected() != int64(len(ids)) {
+		err = domain.ErrInvalidState // the caller's transaction undoes the others
+	}
+	return err
 }
 
 func (r Videos) Reject(ctx context.Context, id, moderatorID uuid.UUID, reason string, note *string) error {
@@ -134,7 +182,11 @@ func (r Videos) Reject(ctx context.Context, id, moderatorID uuid.UUID, reason st
 }
 
 func (r Videos) StartPublishing(ctx context.Context, id uuid.UUID) error {
-	return r.update(ctx, id, `status = 'publishing'`, `status IN ('approved', 'publishing')`)
+	return r.updatePost(ctx, id, `status = 'publishing'`, `status IN ('approved', 'publishing')`)
+}
+
+func (r Videos) SetItem(ctx context.Context, id uuid.UUID, containerID string) error {
+	return r.update(ctx, id, `ig_item_id = $2, ig_item_created_at = now()`, `true`, containerID)
 }
 
 func (r Videos) SetContainer(ctx context.Context, id uuid.UUID, containerID string) error {
@@ -142,7 +194,8 @@ func (r Videos) SetContainer(ctx context.Context, id uuid.UUID, containerID stri
 }
 
 func (r Videos) ClearContainer(ctx context.Context, id uuid.UUID) error {
-	return r.update(ctx, id, `ig_container_id = NULL, ig_container_created_at = NULL, ig_publish_requested_at = NULL`, `true`)
+	return r.updatePost(ctx, id, `ig_container_id = NULL, ig_container_created_at = NULL, ig_publish_requested_at = NULL,
+		ig_item_id = NULL, ig_item_created_at = NULL`, `true`)
 }
 
 func (r Videos) SetPublishRequested(ctx context.Context, id uuid.UUID) error {
@@ -167,20 +220,22 @@ func (r Videos) KnownMediaIDs(ctx context.Context, ids []string) (map[string]boo
 }
 
 func (r Videos) FinishPublishing(ctx context.Context, id uuid.UUID, url, shortcode string) error {
-	return r.update(ctx, id, `status = 'published', instagram_url = $2, instagram_shortcode = $3, last_error = NULL`,
+	// The shortcode is unique, and leads to the first video of the post.
+	return r.updatePost(ctx, id,
+		`status = 'published', instagram_url = $2, instagram_shortcode = CASE WHEN id = $1 THEN $3 END, last_error = NULL`,
 		`status = 'publishing'`, url, shortcode)
 }
 
 func (r Videos) FailPublishing(ctx context.Context, id uuid.UUID, reason string) error {
-	return r.update(ctx, id, `status = 'publishing_failed', last_error = $2`, `status IN ('approved', 'publishing')`, reason)
+	return r.updatePost(ctx, id, `status = 'publishing_failed', last_error = $2`, `status IN ('approved', 'publishing')`, reason)
 }
 
 func (r Videos) RetryPublishing(ctx context.Context, id uuid.UUID) error {
-	return r.update(ctx, id, `status = 'approved'`, `status = 'publishing_failed'`)
+	return r.updatePost(ctx, id, `status = 'approved'`, `status = 'publishing_failed'`)
 }
 
 func (r Videos) Remove(ctx context.Context, id uuid.UUID) error {
-	return r.update(ctx, id, `status = 'removed'`, `status = 'published'`)
+	return r.updatePost(ctx, id, `status = 'removed'`, `status = 'published'`)
 }
 
 func (r Videos) ids(ctx context.Context, sql string, args ...any) ([]uuid.UUID, error) {
@@ -249,11 +304,7 @@ func (r Videos) ClaimReviewNotifications(ctx context.Context) ([]domain.Video, e
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	rows, err := r.q(ctx).Query(ctx, selectVideo+`WHERE v.id = ANY($1) ORDER BY v.created_at, v.id`, ids)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, scanVideo)
+	return r.list(ctx, `WHERE v.id = ANY($1) ORDER BY v.created_at, v.id`, ids)
 }
 
 func (r Videos) ReleaseReviewNotifications(ctx context.Context, ids []uuid.UUID) error {

@@ -17,6 +17,7 @@ import (
 
 type API struct {
 	Uploads    *usecase.Uploads
+	Songs      *usecase.Songs
 	Moderation *usecase.Moderation
 	Takedowns  *usecase.Takedowns
 	Auth       *usecase.Auth
@@ -52,6 +53,7 @@ func (a *API) Router() (http.Handler, error) {
 
 	v1 := r.Group("/v1")
 	v1.GET("/boards", a.listBoards)
+	v1.GET("/songs", a.searchSongs)
 	v1.POST("/uploads", a.createUpload)
 	v1.GET("/uploads/:videoId", a.getUploadStatus)
 	v1.POST("/uploads/:videoId/complete", a.completeUpload)
@@ -65,7 +67,8 @@ func (a *API) Router() (http.Handler, error) {
 	mod := session.Group("/moderation")
 	mod.GET("/videos", a.listVideos)
 	mod.GET("/videos/:videoId", a.getVideo)
-	mod.POST("/videos/:videoId/approve", a.approveVideo)
+	mod.GET("/submissions/:submissionId", a.getSubmission)
+	mod.POST("/submissions/:submissionId/approve", a.approveSubmission)
 	mod.POST("/videos/:videoId/reject", a.rejectVideo)
 	mod.POST("/videos/:videoId/retry", a.retryVideo)
 	mod.GET("/takedown-requests", a.listTakedowns)

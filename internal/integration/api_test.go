@@ -47,9 +47,11 @@ func TestFromUploadToRemoval(t *testing.T) {
 	if v := e.call("GET", mod, nil, 200); v["duration_seconds"] != 12.5 || v["height"] != 1280.0 || !strings.Contains(v["preview_url"].(string), "previews/") {
 		t.Error(v)
 	}
-	e.call("POST", mod+"/approve", object{}, 400)
-	e.call("POST", mod+"/approve", object{"caption": strings.Repeat("#a ", 31)}, 400)
-	if v := e.call("POST", mod+"/approve", object{"caption": "Nice"}, 202); v["status"] != "approved" {
+	approve := "/moderation/submissions/" + u.submission + "/approve"
+	e.call("POST", approve, object{"video_ids": []string{u.id}}, 400)
+	e.call("POST", approve, object{"caption": "Nice"}, 400)
+	e.call("POST", approve, object{"video_ids": []string{u.id}, "caption": strings.Repeat("#a ", 31)}, 400)
+	if v := e.approve(u, "Nice")["videos"].([]any)[0].(object); v["status"] != "approved" {
 		t.Error(v)
 	}
 	e.call("POST", mod+"/reject", object{"reason": "spam"}, 409)
@@ -225,11 +227,11 @@ func TestTwoModeratorsAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 10 {
 		wg.Go(func() {
-			action, body := "/approve", object{"caption": ""}
+			path, body := "/moderation/submissions/"+u.submission+"/approve", object{"video_ids": []string{u.id}, "caption": ""}
 			if i%2 == 0 {
-				action, body = "/reject", object{"reason": "spam"}
+				path, body = "/moderation/videos/"+u.id+"/reject", object{"reason": "spam"}
 			}
-			res := e.send("POST", "/moderation/videos/"+u.id+action, body)
+			res := e.send("POST", path, body)
 			mu.Lock()
 			codes[res.StatusCode/100*100+res.StatusCode%100]++
 			mu.Unlock()

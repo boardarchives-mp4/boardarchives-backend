@@ -14,7 +14,7 @@ func (e *env) approved() string {
 	e.t.Helper()
 	u := e.pendingReview()
 	e.login()
-	e.call("POST", "/moderation/videos/"+u.id+"/approve", object{"caption": "Nice"}, 202)
+	e.approve(u, "Nice")
 	return u.id
 }
 
@@ -146,7 +146,7 @@ func TestOnePublicationAtATime(t *testing.T) {
 	e := setup(t)
 	e.approved()
 	u := e.pendingReview()
-	e.call("POST", "/moderation/videos/"+u.id+"/approve", object{"caption": ""}, 202)
+	e.approve(u, "")
 	first, err := e.worker.Jobs.Claim(e.ctx, domain.JobPublish, time.Minute)
 	if err != nil || first == nil {
 		t.Fatal(err)

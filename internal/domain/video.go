@@ -91,6 +91,8 @@ type Video struct {
 	Grade        *string // nil if not given
 	Board        BoardRef
 	Angle        *int
+	Song         *Song      // nil for none; only for a video posted alone
+	PostID       *uuid.UUID // first video of its Instagram post, nil until approved
 
 	// Copied from the submission.
 	InstagramUsername *string // nil if not given
@@ -118,8 +120,11 @@ type Video struct {
 }
 
 // InstagramState tracks publishing progress, so that a retry resumes where the
-// previous attempt stopped instead of posting twice.
+// previous attempt stopped instead of posting twice. It is kept on the first
+// video of a post, except for the item and the URL, which every video has.
 type InstagramState struct {
+	ItemID             *string // the video's own container, in a carousel
+	ItemCreatedAt      *time.Time
 	ContainerID        *string
 	ContainerCreatedAt *time.Time
 	PublishRequestedAt *time.Time

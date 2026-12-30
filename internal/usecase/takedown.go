@@ -115,8 +115,14 @@ func (t *Takedowns) Resolve(ctx context.Context, id, moderatorID uuid.UUID, deci
 			if err := t.Videos.Remove(ctx, *videoID); err != nil && !errors.Is(err, domain.ErrInvalidState) {
 				return err
 			}
-			if err := t.Jobs.Enqueue(ctx, domain.JobDeleteFiles, *videoID); err != nil {
+			post, err := t.Videos.ListPost(ctx, *videoID)
+			if err != nil {
 				return err
+			}
+			for _, v := range post {
+				if err := t.Jobs.Enqueue(ctx, domain.JobDeleteFiles, v.ID); err != nil {
+					return err
+				}
 			}
 		}
 		out, err = t.Takedowns.Get(ctx, id)

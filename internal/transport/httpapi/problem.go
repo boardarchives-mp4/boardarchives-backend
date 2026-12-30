@@ -49,6 +49,8 @@ var problems = []struct {
 	{domain.ErrUploadExpired, problem{Type: "/problems/upload-expired", Title: "The upload has expired, please submit the video again", Status: http.StatusConflict}},
 	{domain.ErrFilesDeleted, problem{Type: "/problems/files-deleted", Title: "The stored files were already deleted", Status: http.StatusConflict}},
 	{domain.ErrStorageFull, problem{Type: "/problems/storage-full", Title: "We can't accept more videos at the moment, please try again in a few days", Status: http.StatusInsufficientStorage}},
+	{domain.ErrSongsUnavailable, problem{Type: "/problems/songs-unavailable", Title: "Songs are not available", Status: http.StatusServiceUnavailable}},
+	{domain.ErrSubmissionNotReady, problem{Type: "/problems/submission-not-ready", Title: "Videos of this submission are still being uploaded or processed", Status: http.StatusConflict}},
 	{domain.ErrInvalidState, problem{Type: "/problems/invalid-state", Title: "Not allowed in the current status", Status: http.StatusConflict}},
 }
 

@@ -25,6 +25,7 @@ type Uploads struct {
 	Storage Storage
 	Captcha Captcha
 	Guard   Guard
+	Songs   SongCatalog // nil when not available
 
 	URLTTL   time.Duration // validity of the signed upload URLs
 	Deadline time.Duration // time to complete an upload before it expires
@@ -44,6 +45,7 @@ type NewVideo struct {
 type CreateUpload struct {
 	InstagramUsername string // optional
 	Videos            []NewVideo
+	SongID            string // optional, for a single video
 	Message           string
 	TurnstileToken    string
 	Consent           bool
@@ -81,6 +83,12 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 	if err := u.Guard.hit(ctx, "upload", ipBucket(in.IP), LimitUploadsPerIP); err != nil {
 		return out, err
 	}
+	var song *domain.Song
+	if id := optional(in.SongID); id != nil {
+		if song, err = findSong(ctx, u.Songs, *id); err != nil {
+			return out, err
+		}
+	}
 	if err := u.Captcha.Verify(ctx, in.TurnstileToken, in.IP); err != nil {
 		return out, err
 	}
@@ -110,6 +118,7 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 			Grade:           optional(v.Grade),
 			Board:           domain.BoardRef{ID: v.BoardID},
 			Angle:           v.Angle,
+			Song:            song,
 			UploadExpiresAt: now.Add(u.Deadline),
 		}
 		reserved += videos[i].StoredBytes
@@ -150,6 +159,9 @@ func (in *CreateUpload) validate(boards []domain.Board) error {
 	if n := len(in.Videos); n < 1 || n > domain.MaxVideosPerSubmission {
 		e.Add("videos", fmt.Sprintf("must contain 1 to %d videos", domain.MaxVideosPerSubmission))
 		return e
+	}
+	if len(in.Videos) > 1 && optional(in.SongID) != nil {
+		e.Add("song_id", "is only possible with a single video")
 	}
 	tooLarge := false
 	for i, v := range in.Videos {

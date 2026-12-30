@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -57,6 +59,12 @@ type boardRef struct {
 	Name string `json:"name"`
 }
 
+type songRef struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}
+
 type video struct {
 	ID                uuid.UUID          `json:"id"`
 	SubmissionID      uuid.UUID          `json:"submission_id"`
@@ -66,6 +74,7 @@ type video struct {
 	Grade             *string            `json:"grade"`
 	Board             boardRef           `json:"board"`
 	Angle             *int               `json:"angle"`
+	Song              *songRef           `json:"song"`
 	Message           *string            `json:"message"`
 	SizeBytes         int64              `json:"size_bytes"`
 	DurationSeconds   *float64           `json:"duration_seconds"`
@@ -76,12 +85,16 @@ type video struct {
 }
 
 func newVideo(v domain.Video) video {
-	return video{
+	out := video{
 		ID: v.ID, SubmissionID: v.SubmissionID, Status: v.Status, InstagramUsername: v.InstagramUsername,
 		BoulderName: v.BoulderName, Grade: v.Grade, Board: boardRef(v.Board), Angle: v.Angle, Message: v.Message,
 		SizeBytes: v.SizeBytes, DurationSeconds: v.DurationSeconds, Width: v.Width, Height: v.Height,
 		CreatedAt: v.CreatedAt.UTC(), UpdatedAt: v.UpdatedAt.UTC(),
 	}
+	if v.Song != nil {
+		out.Song = &songRef{v.Song.ID, v.Song.Title, v.Song.Artist}
+	}
+	return out
 }
 
 type videoDetail struct {
@@ -94,6 +107,17 @@ type videoDetail struct {
 	RejectionReason *string    `json:"rejection_reason"`
 	RejectionNote   *string    `json:"rejection_note"`
 	LastError       *string    `json:"last_error"`
+}
+
+func newVideoDetail(v domain.Video, preview string) videoDetail {
+	d := videoDetail{
+		video: newVideo(v), Caption: v.Caption, InstagramURL: v.Instagram.URL, ReviewedBy: v.ReviewedBy,
+		ReviewedAt: v.ReviewedAt, RejectionReason: v.RejectionReason, RejectionNote: v.RejectionNote, LastError: v.LastError,
+	}
+	if preview != "" {
+		d.PreviewURL = &preview
+	}
+	return d
 }
 
 // pageParams reads cursor and limit, or writes the error and returns false.
@@ -167,14 +191,62 @@ func (a *API) getVideo(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	d := videoDetail{
-		video: newVideo(v), Caption: v.Caption, InstagramURL: v.Instagram.URL, ReviewedBy: v.ReviewedBy,
-		ReviewedAt: v.ReviewedAt, RejectionReason: v.RejectionReason, RejectionNote: v.RejectionNote, LastError: v.LastError,
+	c.JSON(http.StatusOK, newVideoDetail(v, preview))
+}
+
+func writeSubmission(c *gin.Context, status int, id uuid.UUID, videos []usecase.ReviewedVideo, err error) {
+	if err != nil {
+		writeError(c, err)
+		return
 	}
-	if preview != "" {
-		d.PreviewURL = &preview
+	items := make([]videoDetail, len(videos))
+	for i, v := range videos {
+		items[i] = newVideoDetail(v.Video, v.PreviewURL)
 	}
-	c.JSON(http.StatusOK, d)
+	c.JSON(status, gin.H{"id": id, "videos": items})
+}
+
+func (a *API) getSubmission(c *gin.Context) {
+	id, ok := pathID(c, "submissionId")
+	if !ok {
+		return
+	}
+	videos, err := a.Moderation.GetSubmission(c.Request.Context(), id)
+	writeSubmission(c, http.StatusOK, id, videos, err)
+}
+
+// optionalString tells an absent field from null.
+type optionalString struct {
+	Present bool
+	Value   string
+}
+
+func (o *optionalString) UnmarshalJSON(b []byte) error {
+	o.Present = true
+	return json.Unmarshal(b, &o.Value) // leaves "" for null
+}
+
+func (a *API) approveSubmission(c *gin.Context) {
+	var req struct {
+		VideoIDs []string       `json:"video_ids"`
+		Caption  *string        `json:"caption"`
+		SongID   optionalString `json:"song_id"`
+	}
+	id, ok := pathID(c, "submissionId")
+	if !ok || !decode(c, &req) {
+		return
+	}
+	in := usecase.Approval{Caption: req.Caption, KeepSong: !req.SongID.Present, SongID: req.SongID.Value}
+	for i, raw := range req.VideoIDs {
+		videoID, err := uuid.Parse(raw)
+		if err != nil {
+			writeError(c, badRequest(fmt.Sprintf("video_ids[%d]", i), "must be a UUID"))
+			return
+		}
+		in.VideoIDs = append(in.VideoIDs, videoID)
+	}
+	videos, err := a.Moderation.Approve(c.Request.Context(), id, currentModerator(c).ID, in)
+	writeSubmission(c, http.StatusAccepted, id, videos, err)
 }
 
 // writeVideo ends the actions on a video, which all answer with it.
@@ -184,18 +256,6 @@ func writeVideo(c *gin.Context, status int, v domain.Video, err error) {
 		return
 	}
 	c.JSON(status, newVideo(v))
-}
-
-func (a *API) approveVideo(c *gin.Context) {
-	var req struct {
-		Caption *string `json:"caption"`
-	}
-	id, ok := pathID(c, "videoId")
-	if !ok || !decode(c, &req) {
-		return
-	}
-	v, err := a.Moderation.Approve(c.Request.Context(), id, currentModerator(c).ID, req.Caption)
-	writeVideo(c, http.StatusAccepted, v, err)
 }
 
 func (a *API) rejectVideo(c *gin.Context) {

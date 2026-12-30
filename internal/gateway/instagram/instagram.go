@@ -1,4 +1,4 @@
-// Package instagram publishes Reels with the Instagram API.
+// Package instagram publishes Reels and carousels with the Instagram API.
 package instagram
 
 import (
@@ -171,12 +171,31 @@ func (r idResponse) get(err error) (string, error) {
 	return r.ID, err
 }
 
-func (c *Client) CreateContainer(ctx context.Context, videoURL, caption string) (string, error) {
+func (c *Client) createContainer(ctx context.Context, params url.Values) (string, error) {
 	var out idResponse
-	err := c.call(ctx, http.MethodPost, "/"+c.cfg.UserID+"/media", url.Values{
-		"media_type": {"REELS"}, "video_url": {videoURL}, "caption": {caption}, "share_to_feed": {"true"},
-	}, &out)
+	err := c.call(ctx, http.MethodPost, "/"+c.cfg.UserID+"/media", params, &out)
 	return out.get(err)
+}
+
+func (c *Client) CreateReel(ctx context.Context, videoURL, caption string, song *domain.Song) (string, error) {
+	params := url.Values{"media_type": {"REELS"}, "video_url": {videoURL}, "caption": {caption}, "share_to_feed": {"true"}}
+	if song != nil {
+		// Without volumes, the song and the video's own sound are mixed at full volume.
+		audio, err := json.Marshal(map[string]string{"audio_id": song.ID})
+		if err != nil {
+			return "", err
+		}
+		params.Set("audio_configuration", string(audio))
+	}
+	return c.createContainer(ctx, params)
+}
+
+func (c *Client) CreateCarouselItem(ctx context.Context, videoURL string) (string, error) {
+	return c.createContainer(ctx, url.Values{"media_type": {"VIDEO"}, "video_url": {videoURL}, "is_carousel_item": {"true"}})
+}
+
+func (c *Client) CreateCarousel(ctx context.Context, items []string, caption string) (string, error) {
+	return c.createContainer(ctx, url.Values{"media_type": {"CAROUSEL"}, "children": {strings.Join(items, ",")}, "caption": {caption}})
 }
 
 func (c *Client) ContainerStatus(ctx context.Context, id string) (usecase.ContainerStatus, string, error) {

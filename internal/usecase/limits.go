@@ -15,6 +15,7 @@ type Limit struct {
 var (
 	LimitUploadsPerIP   = Limit{10, time.Hour}
 	LimitStatusPerIP    = Limit{120, time.Minute}
+	LimitSongsPerIP     = Limit{60, 10 * time.Minute}
 	LimitTakedownsPerIP = Limit{5, time.Hour}
 	LimitLoginsPerIP    = Limit{20, 15 * time.Minute}
 	LimitLoginsPerEmail = Limit{10, 15 * time.Minute}

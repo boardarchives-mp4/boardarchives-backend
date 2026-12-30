@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -120,6 +121,10 @@ type fakeInstagram struct {
 	used, total  int
 	status       usecase.ContainerStatus
 	containers   int
+	items        int
+	itemStatus   usecase.ContainerStatus
+	carousel     []string
+	song         *domain.Song
 	posts        []usecase.InstagramMedia
 	loseAnswer   bool // publish, but fail to answer
 	failMedia    bool
@@ -127,12 +132,34 @@ type fakeInstagram struct {
 }
 
 func (f *fakeInstagram) Quota(context.Context) (int, int, error) { return f.used, f.total, nil }
-func (f *fakeInstagram) CreateContainer(context.Context, string, string) (string, error) {
+func (f *fakeInstagram) CreateCarouselItem(context.Context, string) (string, error) {
+	f.items++
+	f.itemStatus = usecase.ContainerInProgress
+	return fmt.Sprintf("item%d", f.items), nil
+}
+func (f *fakeInstagram) CreateCarousel(_ context.Context, items []string, _ string) (string, error) {
+	f.carousel = items
+	return f.CreateReel(context.Background(), "", "", nil)
+}
+func (f *fakeInstagram) SearchSongs(_ context.Context, q string) ([]domain.Song, error) {
+	return []domain.Song{{ID: "1", Title: "One " + q, Artist: "A", Duration: time.Minute, PreviewURL: "https://cdn.test/1"}}, nil
+}
+func (f *fakeInstagram) Song(_ context.Context, id string) (domain.Song, error) {
+	if len(id) > 1 {
+		return domain.Song{}, domain.ErrNotFound
+	}
+	return domain.Song{ID: id, Title: "Song " + id, Artist: "A"}, nil
+}
+func (f *fakeInstagram) CreateReel(_ context.Context, _, _ string, song *domain.Song) (string, error) {
 	f.containers++
+	f.song = song
 	f.status = usecase.ContainerInProgress
 	return "container", nil
 }
-func (f *fakeInstagram) ContainerStatus(context.Context, string) (usecase.ContainerStatus, string, error) {
+func (f *fakeInstagram) ContainerStatus(_ context.Context, id string) (usecase.ContainerStatus, string, error) {
+	if strings.HasPrefix(id, "item") {
+		return f.itemStatus, "", nil
+	}
 	return f.status, "", nil
 }
 func (f *fakeInstagram) Publish(context.Context, string) (string, error) {
@@ -179,6 +206,7 @@ type env struct {
 	auth        *usecase.Auth
 	maintenance *usecase.Maintenance
 	uploads     *usecase.Uploads
+	songs       *usecase.Songs
 	processing  *usecase.Processing
 	worker      *worker.Worker
 	handlers    map[domain.JobKind]worker.Handler
@@ -230,10 +258,12 @@ func setup(t *testing.T) *env {
 	e.auth = &usecase.Auth{Moderators: postgres.Moderators{DB: db}, Sessions: postgres.Sessions{DB: db},
 		Passwords: secure.Argon2id{}, Guard: guard, SessionTTL: time.Hour}
 	e.uploads = &usecase.Uploads{Tx: db, Boards: postgres.Boards{DB: db}, Videos: videos, Jobs: jobs, Storage: e.storage,
-		Captcha: fakeCaptcha{}, Guard: guard, URLTTL: time.Hour, Deadline: 2 * time.Hour, StorageLimit: 1_000_000}
+		Captcha: fakeCaptcha{}, Guard: guard, Songs: e.instagram, URLTTL: time.Hour, Deadline: 2 * time.Hour, StorageLimit: 1_000_000}
+	e.songs = &usecase.Songs{Catalog: e.instagram, Guard: guard}
 	api := &httpapi.API{
 		Uploads:    e.uploads,
-		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: e.storage, PreviewTTL: time.Minute},
+		Songs:      e.songs,
+		Moderation: &usecase.Moderation{Tx: db, Videos: videos, Jobs: jobs, Storage: e.storage, Songs: e.instagram, PreviewTTL: time.Minute},
 		Takedowns:  &usecase.Takedowns{Tx: db, Takedowns: takedowns, Videos: videos, Jobs: jobs, Captcha: fakeCaptcha{}, Guard: guard},
 		Auth:       e.auth, Ping: db.Ping, AllowedOrigins: []string{origin}, SecureCookie: true,
 	}
@@ -341,12 +371,12 @@ func submission(videos ...object) object {
 	return object{"instagram_username": "alex.climbs", "videos": videos, "turnstile_token": "ok", "consent": true}
 }
 
-type upload struct{ id, token string }
+type upload struct{ id, token, submission string }
 
 func (e *env) submit() upload {
 	e.t.Helper()
 	out := e.call("POST", "/uploads", submission(newVideo()), 201)
-	return upload{out["videos"].([]any)[0].(object)["video_id"].(string), out["upload_token"].(string)}
+	return upload{out["videos"].([]any)[0].(object)["video_id"].(string), out["upload_token"].(string), out["submission_id"].(string)}
 }
 
 func (e *env) complete(u upload, want int) object {
@@ -363,6 +393,12 @@ func (e *env) pendingReview() upload {
 	e.work(domain.JobProcess)
 	e.wantStatus(u.id, "pending_review")
 	return u
+}
+
+// approve approves the submission of a single video.
+func (e *env) approve(u upload, caption string) object {
+	e.t.Helper()
+	return e.call("POST", "/moderation/submissions/"+u.submission+"/approve", object{"video_ids": []string{u.id}, "caption": caption}, 202)
 }
 
 // work makes the queued jobs due and runs one.

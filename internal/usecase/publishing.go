@@ -12,7 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Publishing posts approved videos to Instagram. Progress is saved after each
+// Publishing posts approved videos to Instagram: a Reel for a video approved
+// alone, a carousel for several approved together. Progress is saved after each
 // step, and Instagram's own container status decides what to do next, so a
 // retry never posts a second time.
 type Publishing struct {
@@ -42,11 +43,16 @@ func (p *Publishing) Run(ctx context.Context, job domain.Job) error {
 	return err
 }
 
+// run takes the ID of a post, which is that of its first video.
 func (p *Publishing) run(ctx context.Context, id uuid.UUID) error {
-	v, err := p.Videos.Get(ctx, id)
+	post, err := p.Videos.ListPost(ctx, id)
 	if err != nil {
 		return err
 	}
+	if len(post) == 0 {
+		return domain.ErrNotFound
+	}
+	v := post[0]
 	if v.Status != domain.StatusApproved && v.Status != domain.StatusPublishing {
 		return nil // an earlier attempt finished it
 	}
@@ -54,7 +60,7 @@ func (p *Publishing) run(ctx context.Context, id uuid.UUID) error {
 		return p.finish(ctx, v, *v.Instagram.MediaID)
 	}
 	if v.Instagram.ContainerID == nil {
-		return p.createContainer(ctx, v)
+		return p.createContainer(ctx, post)
 	}
 
 	container := *v.Instagram.ContainerID
@@ -97,17 +103,15 @@ func (p *Publishing) run(ctx context.Context, id uuid.UUID) error {
 	return fmt.Errorf("unknown Instagram container status %q", status)
 }
 
-func (p *Publishing) createContainer(ctx context.Context, v domain.Video) error {
+// createContainer prepares a Reel for a single video, and a carousel for several.
+func (p *Publishing) createContainer(ctx context.Context, post []domain.Video) error {
+	v := post[0]
 	used, total, err := p.Instagram.Quota(ctx)
 	if err != nil {
 		return err
 	}
 	if used >= total {
-		return ErrInstagramQuota // the video stays "approved" while it waits
-	}
-	url, err := p.Storage.PresignGet(ctx, v.ProcessedKey(), p.URLTTL)
-	if err != nil {
-		return err
+		return ErrInstagramQuota // the post stays "approved" while it waits
 	}
 	if err := p.Videos.StartPublishing(ctx, v.ID); err != nil {
 		return err
@@ -116,14 +120,81 @@ func (p *Publishing) createContainer(ctx context.Context, v domain.Video) error 
 	if v.Caption != nil {
 		caption = *v.Caption
 	}
-	container, err := p.Instagram.CreateContainer(ctx, url, caption)
-	if err != nil {
-		return err
+	var container string
+	if len(post) == 1 {
+		url, err := p.Storage.PresignGet(ctx, v.ProcessedKey(), p.URLTTL)
+		if err != nil {
+			return err
+		}
+		if container, err = p.Instagram.CreateReel(ctx, url, caption, v.Song); err != nil {
+			return err
+		}
+	} else {
+		items, err := p.prepareItems(ctx, post)
+		if err != nil {
+			return err
+		}
+		if container, err = p.Instagram.CreateCarousel(ctx, items, caption); err != nil {
+			return err
+		}
 	}
 	if err := p.Videos.SetContainer(ctx, v.ID, container); err != nil {
 		return err
 	}
 	return &domain.SnoozeError{For: containerPoll, Reason: "Instagram is preparing the video"}
+}
+
+// prepareItems returns the containers of a carousel's videos once Instagram has
+// prepared them all, and a SnoozeError until then.
+func (p *Publishing) prepareItems(ctx context.Context, post []domain.Video) ([]string, error) {
+	waiting := false
+	for _, v := range post {
+		if v.Instagram.ItemID != nil {
+			continue // made by an earlier attempt
+		}
+		url, err := p.Storage.PresignGet(ctx, v.ProcessedKey(), p.URLTTL)
+		if err != nil {
+			return nil, err
+		}
+		item, err := p.Instagram.CreateCarouselItem(ctx, url)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", v.BoulderName, err)
+		}
+		if err := p.Videos.SetItem(ctx, v.ID, item); err != nil {
+			return nil, err
+		}
+		waiting = true
+	}
+	var items []string
+	for _, v := range post {
+		if v.Instagram.ItemID == nil {
+			continue // just created
+		}
+		status, detail, err := p.Instagram.ContainerStatus(ctx, *v.Instagram.ItemID)
+		if err != nil {
+			return nil, err
+		}
+		var failure error
+		switch status {
+		case ContainerFinished:
+			items = append(items, *v.Instagram.ItemID)
+		case ContainerInProgress:
+			waiting = true
+			if t := v.Instagram.ItemCreatedAt; t != nil && time.Since(*t) > containerMaxWait {
+				failure = fmt.Errorf("%s: Instagram took too long to prepare the video", v.BoulderName)
+			}
+		default:
+			failure = fmt.Errorf("%s: Instagram could not use the video (%s): %s", v.BoulderName, status, detail)
+		}
+		if failure != nil {
+			// Items are never published on their own, so new ones are safe.
+			return nil, errors.Join(failure, p.Videos.ClearContainer(ctx, post[0].ID))
+		}
+	}
+	if waiting {
+		return nil, &domain.SnoozeError{For: containerPoll, Reason: "Instagram is preparing the videos"}
+	}
+	return items, nil
 }
 
 func (p *Publishing) publish(ctx context.Context, v domain.Video, container string) error {
