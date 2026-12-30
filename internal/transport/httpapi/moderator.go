@@ -61,9 +61,9 @@ type video struct {
 	ID                uuid.UUID          `json:"id"`
 	SubmissionID      uuid.UUID          `json:"submission_id"`
 	Status            domain.VideoStatus `json:"status"`
-	InstagramUsername string             `json:"instagram_username"`
+	InstagramUsername *string            `json:"instagram_username"`
 	BoulderName       string             `json:"boulder_name"`
-	Grade             string             `json:"grade"`
+	Grade             *string            `json:"grade"`
 	Board             boardRef           `json:"board"`
 	Angle             *int               `json:"angle"`
 	Message           *string            `json:"message"`

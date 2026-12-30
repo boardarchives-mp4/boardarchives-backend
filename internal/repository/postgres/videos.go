@@ -222,11 +222,10 @@ func (r Videos) SetStoredBytes(ctx context.Context, id uuid.UUID, n int64) error
 func (r Videos) ListPurgeable(ctx context.Context, t usecase.Retention) ([]uuid.UUID, error) {
 	return r.ids(ctx, `
 		SELECT id FROM videos WHERE files_deleted_at IS NULL AND (
-			status IN ('removed', 'expired')
-			OR status = 'rejected' AND updated_at < now() - $1::interval
-			OR status = 'published' AND updated_at < now() - $2::interval
-			OR status IN ('processing_failed', 'publishing_failed') AND updated_at < now() - $3::interval)`,
-		t.RejectedFiles, t.PublishedFiles, t.FailedFiles)
+			status IN ('rejected', 'removed', 'expired')
+			OR status = 'published' AND updated_at < now() - $1::interval
+			OR status IN ('processing_failed', 'publishing_failed') AND updated_at < now() - $2::interval)`,
+		t.PublishedFiles, t.FailedFiles)
 }
 
 // AnonymizeSubmissions erases who sent the videos of submissions that led to no
@@ -235,7 +234,7 @@ func (r Videos) ListPurgeable(ctx context.Context, t usecase.Retention) ([]uuid.
 func (r Videos) AnonymizeSubmissions(ctx context.Context, olderThan time.Duration) (int64, error) {
 	tag, err := r.q(ctx).Exec(ctx, `
 		UPDATE submissions s
-		SET instagram_username = 'deleted', message = NULL, consent_ip_hash = NULL, anonymized_at = now()
+		SET instagram_username = CASE WHEN instagram_username IS NOT NULL THEN 'deleted' END, message = NULL, consent_ip_hash = NULL, anonymized_at = now()
 		WHERE anonymized_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM videos v WHERE v.submission_id = s.id AND (
 				v.status NOT IN ('rejected', 'expired', 'processing_failed', 'publishing_failed')

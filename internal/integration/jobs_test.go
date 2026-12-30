@@ -2,6 +2,7 @@ package integration
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,12 +175,37 @@ func TestExpiry(t *testing.T) {
 	e.complete(u, 409)
 }
 
+func TestRejectDeletesFiles(t *testing.T) {
+	e := setup(t)
+	kept, rejected := e.pendingReview(), e.pendingReview()
+	e.login()
+	path := "/moderation/videos/" + rejected.id
+	e.call("POST", path+"/reject", object{"reason": "spam", "note": "x"}, 200)
+	e.work(domain.JobDeleteFiles)
+	for key := range e.storage.files {
+		if !strings.Contains(key, kept.id) {
+			t.Errorf("%s was not deleted", key)
+		}
+	}
+	if n := e.storage.count(); n != 3 { // original, processed and preview of the other one
+		t.Errorf("%d files", n)
+	}
+	if v := e.call("GET", path, nil, 200); v["status"] != "rejected" || v["preview_url"] != nil {
+		t.Error(v)
+	}
+	// The purge catches a rejected video whose files are still there.
+	e.exec(`UPDATE videos SET files_deleted_at = NULL WHERE id = $1`, rejected.id)
+	if err := e.maintenance.Purge(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.work(domain.JobDeleteFiles)
+}
+
 func TestRetention(t *testing.T) {
 	e := setup(t)
-	kept, purged := e.pendingReview(), e.pendingReview()
-	e.login()
-	e.call("POST", "/moderation/videos/"+kept.id+"/reject", object{"reason": "spam"}, 200)
-	e.call("POST", "/moderation/videos/"+purged.id+"/reject", object{"reason": "spam", "note": "x"}, 200)
+	e.pendingReview() // recent, so its files are kept
+	purged := e.pendingReview()
+	e.exec(`UPDATE videos SET status = 'publishing_failed'`)
 	e.call("POST", "/takedown-requests", object{"instagram_url": "https://instagram.com/p/UNKNOWN1", "reason": "other", "contact_email": "a@b.test", "turnstile_token": "ok"}, 202)
 	e.exec(`UPDATE takedown_requests SET status = 'declined', resolved_at = now() - interval '200 days'`)
 	e.exec(`UPDATE videos SET updated_at = now() - interval '200 days' WHERE id = $1`, purged.id)

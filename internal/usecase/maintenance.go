@@ -14,7 +14,6 @@ import (
 
 // Retention is how long things are kept after the last change of status.
 type Retention struct {
-	RejectedFiles  time.Duration
 	PublishedFiles time.Duration
 	FailedFiles    time.Duration
 	UploaderData   time.Duration // of submissions that led to no publication
@@ -146,7 +145,15 @@ func (m *Maintenance) notifyVideos(ctx context.Context, to []string) error {
 	ids := make([]uuid.UUID, len(videos))
 	for i, v := range videos {
 		ids[i] = v.ID
-		fmt.Fprintf(&b, "- %s (%s, %s) from @%s\n", v.BoulderName, v.Grade, v.Board.Name, v.InstagramUsername)
+		details := v.Board.Name
+		if v.Grade != nil {
+			details = *v.Grade + ", " + details
+		}
+		fmt.Fprintf(&b, "- %s (%s)", v.BoulderName, details)
+		if v.InstagramUsername != nil {
+			fmt.Fprintf(&b, " from @%s", *v.InstagramUsername)
+		}
+		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "\nReview: %s/moderation\n", m.SiteURL)
 	err = m.Mailer.Send(ctx, Email{to, fmt.Sprintf("%d video(s) to review", len(videos)), b.String()})

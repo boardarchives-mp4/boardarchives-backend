@@ -135,7 +135,6 @@ func Load() (Config, error) {
 			From: l.str("SMTP_FROM", ""),
 		},
 		Retention: usecase.Retention{
-			RejectedFiles:  l.days("RETENTION_REJECTED_FILES_DAYS", 30),
 			PublishedFiles: l.days("RETENTION_PUBLISHED_FILES_DAYS", 30),
 			FailedFiles:    l.days("RETENTION_FAILED_FILES_DAYS", 30),
 			UploaderData:   l.days("RETENTION_UPLOADER_DATA_DAYS", 180),

@@ -68,7 +68,7 @@ const (
 
 type Submission struct {
 	ID                uuid.UUID
-	InstagramUsername string
+	InstagramUsername *string // nil if not given
 	Message           *string
 	UploadTokenHash   []byte
 	ConsentAt         time.Time
@@ -88,12 +88,12 @@ type Video struct {
 	SizeBytes    int64
 	StoredBytes  int64 // what its files count for in the storage limit
 	BoulderName  string
-	Grade        string
+	Grade        *string // nil if not given
 	Board        BoardRef
 	Angle        *int
 
 	// Copied from the submission.
-	InstagramUsername string
+	InstagramUsername *string // nil if not given
 	Message           *string
 	UploadTokenHash   []byte
 

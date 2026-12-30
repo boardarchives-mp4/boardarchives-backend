@@ -36,13 +36,13 @@ type NewVideo struct {
 	ContentType string
 	SizeBytes   int64
 	BoulderName string
-	Grade       string
+	Grade       string // optional
 	BoardID     string
 	Angle       *int
 }
 
 type CreateUpload struct {
-	InstagramUsername string
+	InstagramUsername string // optional
 	Videos            []NewVideo
 	Message           string
 	TurnstileToken    string
@@ -89,7 +89,7 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 	now := time.Now()
 	sub := domain.Submission{
 		ID:                newID(),
-		InstagramUsername: in.InstagramUsername,
+		InstagramUsername: optional(in.InstagramUsername),
 		Message:           optional(in.Message),
 		UploadTokenHash:   tokenHash,
 		ConsentAt:         now,
@@ -107,7 +107,7 @@ func (u *Uploads) Create(ctx context.Context, in CreateUpload) (CreatedUpload, e
 			SizeBytes:       v.SizeBytes,
 			StoredBytes:     estimatedStorage(v.SizeBytes),
 			BoulderName:     strings.TrimSpace(v.BoulderName),
-			Grade:           v.Grade,
+			Grade:           optional(v.Grade),
 			Board:           domain.BoardRef{ID: v.BoardID},
 			Angle:           v.Angle,
 			UploadExpiresAt: now.Add(u.Deadline),
@@ -137,7 +137,7 @@ func (in *CreateUpload) validate(boards []domain.Board) error {
 		byID[b.ID] = b
 	}
 	e := &domain.ValidationError{}
-	if !usernamePattern.MatchString(in.InstagramUsername) {
+	if optional(in.InstagramUsername) != nil && !usernamePattern.MatchString(in.InstagramUsername) {
 		e.Add("instagram_username", "must be 1 to 30 letters, digits, dots or underscores, without the @")
 	}
 	if utf8.RuneCountInString(in.Message) > domain.MaxMessageLength {
@@ -164,7 +164,7 @@ func (in *CreateUpload) validate(boards []domain.Board) error {
 		if n := utf8.RuneCountInString(v.BoulderName); strings.TrimSpace(v.BoulderName) == "" || n > domain.MaxBoulderNameLength {
 			e.Add(field("boulder_name"), fmt.Sprintf("must be 1 to %d characters", domain.MaxBoulderNameLength))
 		}
-		if !domain.ValidGrade(v.Grade) {
+		if optional(v.Grade) != nil && !domain.ValidGrade(v.Grade) {
 			e.Add(field("grade"), "is not a known grade")
 		}
 		if b, ok := byID[v.BoardID]; !ok {

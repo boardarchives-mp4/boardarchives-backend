@@ -77,6 +77,7 @@ func (m *Moderation) Approve(ctx context.Context, id, moderatorID uuid.UUID, cap
 	})
 }
 
+// Reject declines a video and queues the deletion of its files.
 func (m *Moderation) Reject(ctx context.Context, id, moderatorID uuid.UUID, reason, note string) (domain.Video, error) {
 	e := &domain.ValidationError{}
 	if !domain.ValidRejectionReason(reason) {
@@ -89,7 +90,10 @@ func (m *Moderation) Reject(ctx context.Context, id, moderatorID uuid.UUID, reas
 		return domain.Video{}, err
 	}
 	return m.change(ctx, id, func(ctx context.Context) error {
-		return m.Videos.Reject(ctx, id, moderatorID, reason, optional(note))
+		if err := m.Videos.Reject(ctx, id, moderatorID, reason, optional(note)); err != nil {
+			return err
+		}
+		return m.Jobs.Enqueue(ctx, domain.JobDeleteFiles, id)
 	})
 }
 

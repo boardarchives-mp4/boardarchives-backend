@@ -85,10 +85,10 @@ Disabling and resetting end the open sessions.
 
 | Topic | Choice | Where |
 | --- | --- | --- |
-| Files of rejected, published and failed videos | deleted after 30 days | `RETENTION_*` |
-| Files of removed and expired videos | deleted at once | |
+| Files of published and failed videos | deleted after 30 days | `RETENTION_*` |
+| Files of rejected, removed and expired videos | deleted at once | |
 | Uploader's username, message and IP hash | erased after 180 days if nothing was published | `RETENTION_UPLOADER_DATA_DAYS` |
-| Record of consent of published and removed videos (time, submission, username, IP hash) | kept, as proof in a dispute | |
+| Record of consent of published and removed videos (time, submission, username if given, IP hash) | kept, as proof in a dispute | |
 | Takedown contact email, details and note | erased 180 days after the decision | `RETENTION_TAKEDOWN_DATA_DAYS` |
 | Reply to a takedown request | by hand: moderators see the address, nothing is sent automatically | |
 | Emails to moderators | one every 5 minutes at most, to all active moderators, if there is something new | `cmd/worker` |

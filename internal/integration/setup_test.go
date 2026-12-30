@@ -244,7 +244,7 @@ func setup(t *testing.T) *env {
 	e.maintenance = &usecase.Maintenance{Tx: db, Videos: videos, Takedowns: takedowns, Moderators: e.auth.Moderators,
 		Sessions: e.auth.Sessions, Jobs: jobs, Limiter: limiter, Storage: e.storage, Mailer: e.mailer, Instagram: e.instagram,
 		Tokens:    postgres.InstagramTokens{DB: db, Cipher: keys},
-		Retention: usecase.Retention{RejectedFiles: 30 * day, PublishedFiles: 30 * day, FailedFiles: 30 * day, UploaderData: 180 * day, TakedownData: 180 * day},
+		Retention: usecase.Retention{PublishedFiles: 30 * day, FailedFiles: 30 * day, UploaderData: 180 * day, TakedownData: 180 * day},
 		SiteURL:   origin}
 	e.processing = &usecase.Processing{Tx: db, Videos: videos, Storage: e.storage, Media: e.media, TempDir: t.TempDir(), Timeout: time.Minute, StorageLimit: 1_000_000}
 	publishing := &usecase.Publishing{Videos: videos, Storage: e.storage, Instagram: e.instagram, URLTTL: time.Hour}

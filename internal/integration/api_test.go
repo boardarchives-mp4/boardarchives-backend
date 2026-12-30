@@ -90,6 +90,39 @@ func TestFromUploadToRemoval(t *testing.T) {
 	}
 }
 
+func TestOptionalUsernameAndGrade(t *testing.T) {
+	e := setup(t)
+	omitted, null, blank := submission(newVideo()), submission(newVideo()), submission(newVideo())
+	delete(omitted, "instagram_username")
+	delete(omitted["videos"].([]object)[0], "grade")
+	null["instagram_username"], null["videos"].([]object)[0]["grade"] = nil, nil
+	blank["instagram_username"], blank["videos"].([]object)[0]["grade"] = "", ""
+	for _, body := range []object{omitted, null, blank} {
+		e.call("POST", "/uploads", body, 201)
+	}
+	invalid := submission(newVideo())
+	invalid["instagram_username"] = "@alex"
+	e.call("POST", "/uploads", invalid, 400)
+
+	e.exec(`UPDATE videos SET status = 'pending_review'`)
+	e.login()
+	items := e.call("GET", "/moderation/videos", nil, 200)["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("%d videos", len(items))
+	}
+	for _, v := range items {
+		if v := v.(object); v["instagram_username"] != nil || v["grade"] != nil {
+			t.Error(v)
+		}
+	}
+	if err := e.maintenance.Notify(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if body := e.mailer.sent[0].Body; !strings.HasPrefix(body, "- Burden (Kilterboard)\n") {
+		t.Error(body)
+	}
+}
+
 func TestUploadValidation(t *testing.T) {
 	e := setup(t)
 	with := func(k string, v any) object { o := newVideo(); o[k] = v; return o }
